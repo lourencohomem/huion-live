@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7f4">
+  <title>Huion X10 Live Pad — BLE Diagnostic</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18251f;
+      --muted: #64736a;
+      --line: #dce4dd;
+      --paper: #fffefa;
+      --green: #237a4b;
+      --green-dark: #155e38;
+      --bg: #f3f6f2;
+      --warn: #8a5a00;
+      --error: #a52b27;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { width: min(100%, 760px); margin: 0 auto; padding: 18px 16px 36px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; letter-spacing: -.02em; }
+    h2 { font-size: 1rem; margin: 0 0 10px; }
+    p { margin: 6px 0 12px; }
+    .sub { color: var(--muted); font-size: .91rem; margin-bottom: 16px; }
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 14px;
+      margin: 12px 0;
+      box-shadow: 0 2px 10px rgba(27, 49, 35, .035);
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button, select {
+      min-height: 44px;
+      border: 1px solid #cbd6ce;
+      border-radius: 11px;
+      padding: 9px 13px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+    }
+    button { font-weight: 650; cursor: pointer; }
+    button.primary { background: var(--green); color: white; border-color: var(--green); }
+    button.primary:active { background: var(--green-dark); }
+    button:disabled { opacity: .48; cursor: default; }
+    .status-line { display: flex; align-items: flex-start; gap: 9px; font-weight: 650; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #9aa79d; margin-top: 6px; flex: 0 0 auto; }
+    .dot.ok { background: #248b50; }
+    .dot.warn { background: #d29526; }
+    .dot.bad { background: #c74740; }
+    .hint { color: var(--muted); font-size: .85rem; }
+    .paper-wrap { display: grid; place-items: center; padding: 8px; }
+    #paper {
+      width: min(100%, 430px);
+      aspect-ratio: 28200 / 37400;
+      background:
+        linear-gradient(90deg, transparent 0 30px, rgba(214, 116, 116, .23) 30px 31px, transparent 31px),
+        repeating-linear-gradient(to bottom, transparent 0 31px, rgba(124, 156, 139, .12) 31px 32px),
+        var(--paper);
+      border: 1px solid #e6e3d6;
+      border-radius: 5px;
+      box-shadow: 0 7px 22px rgba(44, 59, 48, .11);
+      overflow: hidden;
+      touch-action: none;
+    }
+    #paper[data-orientation="landscape"], #paper[data-orientation="inverted"] { aspect-ratio: 37400 / 28200; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .toolbar label { color: var(--muted); font-size: .88rem; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .metric { background: #f7f9f6; border-radius: 10px; padding: 8px 10px; min-width: 0; }
+    .metric span { display: block; color: var(--muted); font-size: .76rem; }
+    .metric strong { display: block; font-size: .88rem; overflow-wrap: anywhere; }
+    details summary { cursor: pointer; font-weight: 650; }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 220px;
+      overflow: auto;
+      background: #f7f9f6;
+      border-radius: 9px;
+      padding: 10px;
+      color: #35443b;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .warning { color: var(--warn); }
+    .error { color: var(--error); }
+    .check-row { display: flex; gap: 9px; align-items: flex-start; margin: 12px 0 2px; font-size: .9rem; }
+    .check-row input { margin-top: 4px; }
+    code { background: #f0f3ef; border-radius: 4px; padding: 1px 4px; }
+    @media (max-width: 440px) {
+      main { padding: 14px 12px 28px; }
+      .card { padding: 12px; border-radius: 14px; }
+      #paper { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Huion X10 Live Pad</h1>
+      <p class="sub">Experimental BLE connection and live-pen diagnostic. Open this page in Bluefy over HTTPS.</p>
+    </header>
+
+    <section class="card" aria-labelledby="connect-heading">
+      <h2 id="connect-heading">Bluetooth</h2>
+      <div class="actions">
+        <button id="connect" class="primary">Find / connect to X10</button>
+        <button id="disconnect" disabled>Disconnect</button>
+      </div>
+      <div class="status-line" style="margin-top:12px">
+        <span id="status-dot" class="dot" aria-hidden="true"></span>
+        <span id="status" role="status" aria-live="polite">Ready. Tap Find / connect to X10 to open Bluefy's device chooser.</span>
+      </div>
+      <div class="metrics">
+        <div class="metric"><span>Selected device</span><strong id="device-name">—</strong></div>
+        <div class="metric"><span>GATT service</span><strong id="service-state">Not connected</strong></div>
+        <div class="metric"><span>FFE1 pen notifications</span><strong id="data-state">Not started</strong></div>
+        <div class="metric"><span>FFE2 command indications</span><strong id="command-state">Not started</strong></div>
+        <div class="metric"><span>Pen reports</span><strong id="sample-count">0</strong></div>
+        <div class="metric"><span>Last raw coordinates</span><strong id="coordinates">—</strong></div>
+      </div>
+      <p class="hint" style="margin:12px 0 0">Discovery is intentionally unfiltered. The X10's FFE0 GATT service is requested only as an allowed service after selection; the chooser still needs the X10 to be advertising at that moment.</p>
+    </section>
+
+    <section class="card" aria-labelledby="page-heading">
+      <h2 id="page-heading">Live page</h2>
+      <div class="toolbar">
+        <label for="orientation">Page orientation</label>
+        <select id="orientation">
+          <option value="portrait-ccw" selected>Portrait (90° counter-clockwise)</option>
+          <option value="portrait-cw">Portrait (90° clockwise)</option>
+          <option value="landscape">Landscape</option>
+          <option value="inverted">Landscape, rotated 180°</option>
+        </select>
+        <button id="clear">Clear</button>
+        <button id="save">Save PNG</button>
+      </div>
+      <div class="paper-wrap"><div id="paper" data-orientation="portrait-ccw"><canvas id="ink" aria-label="Live handwriting canvas"></canvas></div></div>
+      <p class="hint">The initial mapping follows the reverse-engineered raw frame: X 0–37,400, Y 0–28,200. Use the orientation menu if the page appears turned or mirrored.</p>
+    </section>
+
+    <section class="card" aria-labelledby="options-heading">
+      <h2 id="options-heading">Protocol options</h2>
+      <label class="check-row"><input id="tablet-init" type="checkbox" checked> <span>After subscribing, send the reverse-engineered tablet handshake (C9, C8, CA) and a D1 keepalive every 5 seconds.</span></label>
+      <p class="hint">The BLE service and notification format are reverse-engineered. A successful connection alone does not prove that the X10 entered a pen-data mode.</p>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary>Connection log</summary>
+        <pre id="log" aria-live="polite">Waiting for a connection attempt…</pre>
+      </details>
+      <p class="hint" style="margin-bottom:0">This page stores no account data and sends no telemetry. The log stays in this page until it is closed or refreshed.</p>
+    </section>
+
+    <section class="card">
+      <h2>Before connecting</h2>
+      <p class="hint" style="margin-bottom:0">Wake the notebook and keep it nearby. Close Huion Note or any other app currently connected to it. If Bluefy's chooser does not list the X10, the X10 may not be advertising, or iOS/Bluefy may not be surfacing its advertisement. An all-devices request removes the web app's service/name filter; it cannot wake a non-advertising device.</p>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const SERVICE_UUID = '0000ffe0-0000-1000-8000-00805f9b34fb';
+      const DATA_UUID = '0000ffe1-0000-1000-8000-00805f9b34fb';
+      const COMMAND_UUID = '0000ffe2-0000-1000-8000-00805f9b34fb';
+      const RAW_MAX_X = 37400;
+      const RAW_MAX_Y = 28200;
+      const RAW_MAX_PRESSURE = 8191;
+
+      const $ = (id) => document.getElementById(id);
+      const connectButton = $('connect');
+      const disconnectButton = $('disconnect');
+      const statusNode = $('status');
+      const statusDot = $('status-dot');
+      const logNode = $('log');
+      const canvas = $('ink');
+      const ctx = canvas.getContext('2d');
+      const page = $('paper');
+      let device = null;
+      let server = null;
+      let dataCharacteristic = null;
+      let commandCharacteristic = null;
+      let keepaliveTimer = null;
+      let sampleCount = 0;
+      let activeStroke = null;
+      let strokes = [];
+
+      function log(message, level = 'info') {
+        const time = new Date().toLocaleTimeString();
+        const line = `[${time}] ${message}`;
+        logNode.textContent = logNode.textContent.startsWith('Waiting for a connection attempt…')
+          ? line
+          : `${logNode.textContent}\n${line}`;
+        logNode.scrollTop = logNode.scrollHeight;
+        if (level === 'error') console.error(message);
+        else if (level === 'warn') console.warn(message);
+        else console.info(message);
+      }
+
+      function setStatus(message, kind = '') {
+        statusNode.textContent = message;
+        statusDot.className = `dot${kind ? ` ${kind}` : ''}`;
+      }
+
+      function setMetric(id, value) { $(id).textContent = value; }
+
+      function setOrientation() {
+        page.dataset.orientation = $('orientation').value;
+        resizeCanvas();
+        redraw();
+      }
+
+      function resizeCanvas() {
+        const rect = page.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        redraw();
+      }
+
+      function mapPoint(point, width, height) {
+        const x = Math.max(0, Math.min(1, point.x / RAW_MAX_X));
+        const y = Math.max(0, Math.min(1, point.y / RAW_MAX_Y));
+        let nx = x, ny = y;
+        switch ($('orientation').value) {
+          case 'portrait-ccw': nx = 1 - y; ny = x; break;
+          case 'portrait-cw': nx = y; ny = 1 - x; break;
+          case 'inverted': nx = 1 - x; ny = 1 - y; break;
+          case 'landscape': default: break;
+        }
+        return { x: nx * width, y: ny * height };
+      }
+
+      function redraw() {
+        if (!canvas.width || !canvas.height) return;
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const width = canvas.width / dpr;
+        const height = canvas.height / dpr;
+        ctx.clearRect(0, 0, width, height);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const stroke of strokes) {
+          if (stroke.length < 2) continue;
+          for (let i = 1; i < stroke.length; i++) {
+            const a = mapPoint(stroke[i - 1], width, height);
+            const b = mapPoint(stroke[i], width, height);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.strokeStyle = '#213d2e';
+            ctx.lineWidth = 1.25 + 2.4 * Math.max(0, Math.min(1, stroke[i].pressure / RAW_MAX_PRESSURE));
+            ctx.stroke();
+          }
+          if (stroke.length === 1) {
+            const p = mapPoint(stroke[0], width, height);
+            ctx.fillStyle = '#213d2e';
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 1.5 + 1.4 * stroke[0].pressure / RAW_MAX_PRESSURE, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      function toSignedByte(value) { return value > 127 ? value - 256 : value; }
+
+      function parsePenReport(bytes) {
+        if (bytes.length !== 14 || bytes[0] !== 0x55 || bytes[1] !== 0x54) return null;
+        const read24 = (lo, hi, top) => lo | (hi << 8) | (top << 16);
+        return {
+          status: bytes[2],
+          x: read24(bytes[3], bytes[4], bytes[9]),
+          y: read24(bytes[5], bytes[6], bytes[10]),
+          pressure: bytes[7] | (bytes[8] << 8),
+          tiltX: toSignedByte(bytes[11]),
+          tiltY: toSignedByte(bytes[12]),
+          raw: bytes
+        };
+      }
+
+      function onData(event) {
+        const view = event.target.value;
+        const bytes = Array.from({ length: view.byteLength }, (_, i) => view.getUint8(i));
+        const report = parsePenReport(bytes);
+        if (!report) {
+          if (bytes.length) log(`FFE1 non-pen payload (${bytes.length} bytes): ${bytes.map(v => v.toString(16).padStart(2, '0')).join(' ')}`);
+          return;
+        }
+        sampleCount++;
+        setMetric('sample-count', String(sampleCount));
+        setMetric('coordinates', `${report.x}, ${report.y} · p${report.pressure}`);
+        const touching = (report.status & 1) !== 0;
+        if (touching) {
+          const point = { x: report.x, y: report.y, pressure: report.pressure };
+          if (!activeStroke) {
+            activeStroke = [point];
+            strokes.push(activeStroke);
+          } else {
+            activeStroke.push(point);
+          }
+          redraw();
+          setStatus('Connected — receiving pen contact reports.', 'ok');
+        } else {
+          activeStroke = null;
+          if (report.status === 0x80 && sampleCount === 1) {
+            log('First pen report is hover/proximity; press the pen nib to the writing surface to draw.');
+          }
+          if (sampleCount === 1) setStatus('Connected — receiving pen reports.', 'ok');
+        }
+      }
+
+      function onCommand(event) {
+        const view = event.target.value;
+        const bytes = Array.from({ length: view.byteLength }, (_, i) => view.getUint8(i));
+        log(`FFE2 indication (${bytes.length} bytes): ${bytes.map(v => v.toString(16).padStart(2, '0')).join(' ')}`);
+      }
+
+      function commandFrame(commandId) {
+        return new Uint8Array([0xCD, commandId, 0, 0, 0, 0, 0, 0]);
+      }
+
+      async function writeCommand(commandId, label) {
+        if (!commandCharacteristic) return false;
+        const bytes = commandFrame(commandId);
+        try {
+          if (commandCharacteristic.properties.writeWithoutResponse && typeof commandCharacteristic.writeValueWithoutResponse === 'function') {
+            await commandCharacteristic.writeValueWithoutResponse(bytes);
+          } else if (typeof commandCharacteristic.writeValue === 'function') {
+            await commandCharacteristic.writeValue(bytes);
+          } else {
+            throw new Error('Bluefy does not expose a supported write method for FFE2.');
+          }
+          log(`Sent tablet command ${label}: ${Array.from(bytes).map(v => v.toString(16).padStart(2, '0')).join(' ')}`);
+          return true;
+        } catch (error) {
+          log(`Could not send ${label} on FFE2: ${error.message || error}`, 'warn');
+          return false;
+        }
+      }
+
+      async function startTabletProtocol() {
+        if (!$('tablet-init').checked) {
+          log('Tablet handshake and keepalive disabled by option.');
+          return;
+        }
+        await writeCommand(0xC9, 'C9 (device name)');
+        await new Promise(resolve => setTimeout(resolve, 150));
+        await writeCommand(0xC8, 'C8 (device info)');
+        await new Promise(resolve => setTimeout(resolve, 150));
+        await writeCommand(0xCA, 'CA (manufacturer verify)');
+        keepaliveTimer = window.setInterval(() => {
+          writeCommand(0xD1, 'D1 (keepalive)');
+        }, 5000);
+      }
+
+      async function subscribe(characteristic, label, onValue) {
+        characteristic.addEventListener('characteristicvaluechanged', onValue);
+        await characteristic.startNotifications();
+        log(`${label}: notifications/indications enabled.`);
+      }
+
+      async function connect() {
+        if (!navigator.bluetooth) {
+          setStatus('Web Bluetooth is unavailable here. Open this HTTPS page in Bluefy.', 'bad');
+          log('navigator.bluetooth is missing. Safari and ordinary iPhone browsers do not provide this Web Bluetooth connection.', 'error');
+          return;
+        }
+        connectButton.disabled = true;
+        logNode.textContent = '';
+        setStatus('Opening the Bluetooth device chooser…', 'warn');
+        setMetric('service-state', 'Chooser open');
+        try {
+          // Deliberately do not put FFE0 or the device name in a discovery filter.
+          device = await navigator.bluetooth.requestDevice({
+            acceptAllDevices: true,
+            optionalServices: [SERVICE_UUID]
+          });
+          setMetric('device-name', device.name || '(unnamed BLE device)');
+          log(`Selected device: ${device.name || '(unnamed)'}; id ${device.id || '(not exposed)'}`);
+          device.addEventListener('gattserverdisconnected', onDisconnected);
+          setStatus('Selected device. Connecting and discovering FFE0…', 'warn');
+          server = await device.gatt.connect();
+          disconnectButton.disabled = false;
+          setMetric('service-state', 'GATT connected');
+          const service = await server.getPrimaryService(SERVICE_UUID);
+          log(`Found GATT service ${SERVICE_UUID}.`);
+          dataCharacteristic = await service.getCharacteristic(DATA_UUID);
+          commandCharacteristic = await service.getCharacteristic(COMMAND_UUID);
+          log(`FFE1 properties: notify=${dataCharacteristic.properties.notify}, indicate=${dataCharacteristic.properties.indicate}, read=${dataCharacteristic.properties.read}`);
+          log(`FFE2 properties: write=${commandCharacteristic.properties.write}, writeWithoutResponse=${commandCharacteristic.properties.writeWithoutResponse}, notify=${commandCharacteristic.properties.notify}, indicate=${commandCharacteristic.properties.indicate}`);
+          setMetric('service-state', 'FFE0 found');
+
+          // FFE2 indications are used by the reverse-engineered driver for tablet mode/command replies.
+          // Continue if the browser/device rejects this optional stream so FFE1 can still be diagnosed.
+          try {
+            await subscribe(commandCharacteristic, 'FFE2', onCommand);
+            setMetric('command-state', 'Enabled');
+          } catch (error) {
+            setMetric('command-state', 'Failed');
+            log(`FFE2 indications could not be enabled: ${error.message || error}`, 'warn');
+          }
+          await subscribe(dataCharacteristic, 'FFE1', onData);
+          setMetric('data-state', 'Enabled; waiting for pen');
+          setStatus('Connected to FFE0. Waiting for pen reports on FFE1…', 'ok');
+          log('FFE1 subscription active. Move the pen near the writing surface, then touch down.');
+          await startTabletProtocol();
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error);
+          setMetric('service-state', server && server.connected ? 'Connected; setup failed' : 'Not connected');
+          if (error && error.name === 'NotFoundError') {
+            setStatus('No device was selected, or no advertising device matched the chooser.', 'warn');
+            log(`Bluetooth chooser returned NotFoundError: ${message}`, 'warn');
+          } else {
+            setStatus(`Connection/setup failed: ${message}`, 'bad');
+            log(`Connection/setup error (${error.name || 'Error'}): ${message}`, 'error');
+          }
+          if (server && server.connected) {
+            try { server.disconnect(); } catch (_) {}
+          }
+          resetConnectionUi(false);
+        }
+      }
+
+      function onDisconnected() {
+        log('GATT server disconnected.');
+        setStatus('Disconnected from the X10.', 'warn');
+        resetConnectionUi(true);
+      }
+
+      function resetConnectionUi(disconnected) {
+        if (keepaliveTimer) window.clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+        dataCharacteristic = null;
+        commandCharacteristic = null;
+        server = null;
+        disconnectButton.disabled = true;
+        connectButton.disabled = false;
+        setMetric('service-state', disconnected ? 'Disconnected' : 'Not connected');
+        setMetric('data-state', disconnected ? 'Stopped' : 'Not started');
+        setMetric('command-state', disconnected ? 'Stopped' : 'Not started');
+        activeStroke = null;
+      }
+
+      function disconnect() {
+        if (keepaliveTimer) window.clearInterval(keepaliveTimer);
+        keepaliveTimer = null;
+        if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
+        else resetConnectionUi(true);
+      }
+
+      connectButton.addEventListener('click', connect);
+      disconnectButton.addEventListener('click', disconnect);
+      $('orientation').addEventListener('change', setOrientation);
+      $('clear').addEventListener('click', () => {
+        strokes = [];
+        activeStroke = null;
+        redraw();
+        log('Page cleared.');
+      });
+      $('save').addEventListener('click', () => {
+        const anchor = document.createElement('a');
+        anchor.download = 'huion-x10-live.png';
+        anchor.href = canvas.toDataURL('image/png');
+        anchor.click();
+      });
+      window.addEventListener('resize', resizeCanvas);
+      if ('ResizeObserver' in window) new ResizeObserver(resizeCanvas).observe(page);
+      if (navigator.bluetooth) {
+        log(`Web Bluetooth is present. Secure context: ${window.isSecureContext ? 'yes' : 'no'}.`);
+      } else {
+        setStatus('Web Bluetooth unavailable. Open this page in Bluefy.', 'bad');
+      }
+      disconnectButton.disabled = true;
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>
