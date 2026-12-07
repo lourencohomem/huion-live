@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>Huion X10 Live Pad</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d30;--line:#29344d;--muted:#9aa8c2;--accent:#65d6a6}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f3f6fc;font:15px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 12px env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 2px}
+h1{font-size:19px;margin:0}small,.muted{color:var(--muted)}
+main{max-width:900px;margin:auto}.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button,select{border:1px solid var(--line);border-radius:11px;background:var(--panel);color:#fff;padding:11px 13px;font-size:14px}
+button.primary{background:#176b50;border-color:#238864}button:disabled{opacity:.45}
+#status{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;font-size:13px}
+#status strong{color:var(--accent)}#paperWrap{background:#dfe4ea;border-radius:12px;padding:8px;touch-action:pan-y}
+canvas{display:block;width:100%;height:auto;aspect-ratio:0.707;background:#fff;border-radius:5px;touch-action:pan-y}
+.info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.info div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:12px;color:var(--muted)}
+.info b{display:block;color:white;font-size:14px;margin-top:3px}
+details{margin:10px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;color:#c5d2e8;font-size:11px}
+.note{font-size:12px;line-height:1.45;color:var(--muted);padding:4px 2px 18px}
+</style>
+</head>
+<body><main>
+<header><div><h1>Huion X10 · Live Pad</h1><small>Unofficial BLE handwriting test</small></div><small id="bleTag">Not connected</small></header>
+<div class="toolbar">
+<button id="connect" class="primary">Connect to X10</button>
+<button id="disconnect" disabled>Disconnect</button>
+<button id="clear">Clear page</button>
+<button id="save">Save PNG</button>
+</div>
+<div id="status">Ready. Open this page in Bluefy, then tap <b>Connect to X10</b>.</div>
+<div id="paperWrap"><canvas id="paper" width="1000" height="1414"></canvas></div>
+<div class="info">
+<div>Pen reports<b id="samples">0</b></div><div>Last position<b id="coords">—</b></div><div>Pressure<b id="pressure">—</b></div>
+</div>
+<details><summary>Connection diagnostics</summary><pre id="log">No Bluetooth events yet.</pre></details>
+<p class="note"><b>Prototype limitations:</b> This is an experimental browser client based on the community reverse-engineered Linux driver. It has not been tested against your physical notebook. It uses the X10's pen-tablet BLE mode; it does not download the notebook's stored pages. Keep this page in the foreground. iOS may suspend Bluetooth activity when you switch apps or lock the phone.</p>
+</main>
+<script>
+(() => {
+"use strict";
+const SERVICE = "0000ffe0-0000-1000-8000-00805f9b34fb";
+const DATA_CHAR = "0000ffe1-0000-1000-8000-00805f9b34fb";
+const CMD_CHAR  = "0000ffe2-0000-1000-8000-00805f9b34fb";
+const canvas = document.getElementById("paper"), ctx = canvas.getContext("2d");
+const statusEl = document.getElementById("status"), logEl = document.getElementById("log");
+const $ = id => document.getElementById(id);
+let device=null, server=null, dataChar=null, cmdChar=null, keepalive=null;
+let count=0, lastPoint=null, penDown=false, maxX=37400, maxY=28200, orientation="portrait_cw";
+function log(s){const t=new Date().toLocaleTimeString();logEl.textContent=`[${t}] ${s}\n`+logEl.textContent.slice(0,5000)}
+function status(s,ok=false){statusEl.innerHTML=(ok?"<strong>":"")+s+(ok?"</strong>":"");$("bleTag").textContent=ok?"Connected":"Not connected"}
+function resetPaper(){ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.strokeStyle="#edf0f4";ctx.lineWidth=1;for(let y=100;y<canvas.height;y+=70){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(canvas.width,y);ctx.stroke()}}
+resetPaper();
+function bytesHex(a){return [...a].map(x=>x.toString(16).padStart(2,"0")).join(" ")}
+function signed8(v){return v>127?v-256:v}
+function rotate(nx,ny){if(orientation==="portrait_cw")return [ny,1-nx];if(orientation==="portrait_ccw")return [1-ny,nx];if(orientation==="inverted")return [1-nx,1-ny];return [nx,ny]}
+function parseReport(a){
+ if(a.length<13||a[0]!==0x55||a[1]!==0x54)return null;
+ const st=a[2];if(![0x00,0x80,0x81].includes(st))return null;
+ return {status:st,x:a[3]|(a[4]<<8)|(a[9]<<16),y:a[5]|(a[6]<<8)|(a[10]<<16),p:a[7]|(a[8]<<8),tx:signed8(a[11]),ty:signed8(a[12])};
+}
+function draw(r){
+ if(r.status===0){penDown=false;lastPoint=null;return}
+ const [nx,ny]=rotate(Math.max(0,Math.min(1,r.x/maxX)),Math.max(0,Math.min(1,r.y/maxY)));
+ const x=nx*canvas.width,y=ny*canvas.height;
+ const touching=(r.status&1)!==0 && r.p>0;
+ if(touching){
+   if(penDown&&lastPoint){ctx.beginPath();ctx.moveTo(lastPoint.x,lastPoint.y);ctx.lineTo(x,y);ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle="#172033";ctx.lineWidth=Math.max(1.3,Math.min(5.5,1.2+(r.p/8191)*3.8));ctx.stroke()}
+   lastPoint={x,y};penDown=true;
+ } else {lastPoint=null;penDown=false}
+ count++;$("samples").textContent=count;$("coords").textContent=`${Math.round(nx*100)}%, ${Math.round(ny*100)}%`;$("pressure").textContent=touching?r.p:"hover";
+}
+function onData(ev){const a=new Uint8Array(ev.target.value.buffer,ev.target.value.byteOffset,ev.target.value.byteLength);const r=parseReport(a);if(r){draw(r);return}log("FFE1: "+bytesHex(a))}
+function onCmd(ev){const a=new Uint8Array(ev.target.value.buffer,ev.target.value.byteOffset,ev.target.value.byteLength);log("FFE2 response: "+bytesHex(a));if(a.length>=10&&a[1]===0xC8){maxX=a[2]|a[3]<<8|a[4]<<16;maxY=a[5]|a[6]<<8|a[7]<<16;log(`Device limits: ${maxX} × ${maxY}`)}}
+async function writeCmd(id){if(!cmdChar)throw new Error("Command characteristic unavailable");const a=new Uint8Array([0xCD,id,0,0,0,0,0,0]);if(cmdChar.writeValueWithoutResponse)await cmdChar.writeValueWithoutResponse(a);else await cmdChar.writeValue(a);log("TX "+bytesHex(a))}
+async function connect(){
+ if(!navigator.bluetooth){status("Web Bluetooth unavailable. Open this page in Bluefy on iPhone.");return}
+ try{
+   status("Scanning for Huion X10…");
+   device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE]}],optionalServices:[SERVICE]});
+   device.addEventListener("gattserverdisconnected",()=>{clearInterval(keepalive);keepalive=null;status("Bluetooth disconnected.");$("connect").disabled=false;$("disconnect").disabled=true;});
+   server=await device.gatt.connect();const service=await server.getPrimaryService(SERVICE);
+   dataChar=await service.getCharacteristic(DATA_CHAR);cmdChar=await service.getCharacteristic(CMD_CHAR);
+   await dataChar.startNotifications();dataChar.addEventListener("characteristicvaluechanged",onData);
+   try{await cmdChar.startNotifications();cmdChar.addEventListener("characteristicvaluechanged",onCmd)}catch(e){log("FFE2 notifications unavailable: "+e.message)}
+   log("Connected to "+(device.name||"Huion device"));
+   // Protocol handshake documented by the reverse-engineered driver.
+   await writeCmd(0xC9);await new Promise(r=>setTimeout(r,150));
+   await writeCmd(0xC8);await new Promise(r=>setTimeout(r,150));
+   await writeCmd(0xCA);await new Promise(r=>setTimeout(r,350));
+   keepalive=setInterval(()=>writeCmd(0xD1).catch(e=>log("Keepalive error: "+e.message)),5000);
+   status("Connected to "+(device.name||"Huion X10")+". Try writing on the notebook.",true);
+   $("connect").disabled=true;$("disconnect").disabled=false;
+ }catch(e){log(e.name+": "+e.message);status("Connection failed: "+e.message);$("connect").disabled=false}
+}
+async function disconnect(){clearInterval(keepalive);keepalive=null;try{if(device?.gatt?.connected)device.gatt.disconnect()}catch(e){}device=null;dataChar=null;cmdChar=null;status("Disconnected.");$("connect").disabled=false;$("disconnect").disabled=true}
+$("connect").addEventListener("click",connect);$("disconnect").addEventListener("click",disconnect);
+$("clear").addEventListener("click",()=>{resetPaper();count=0;lastPoint=null;penDown=false;$("samples").textContent="0";$("coords").textContent="—";$("pressure").textContent="—"});
+$("save").addEventListener("click",()=>{const a=document.createElement("a");a.download="huion-x10-live.png";a.href=canvas.toDataURL("image/png");a.click()});
+})();
+</script></body></html>
